@@ -14,12 +14,13 @@ export default defineCommand({
   meta: { description: 'Analyze spacing values (gap, padding)' },
   args: {
     grid: { type: 'string', description: 'Base grid size to check against', default: '8' },
+    root: { type: 'string', description: 'Scope to a node subtree by ID (default: current page)' },
     json: { type: 'boolean', description: 'Output as JSON' }
   },
   async run({ args }) {
     const gridSize = Number(args.grid)
 
-    const result = (await sendCommand('analyze-spacing', {})) as {
+    const result = (await sendCommand('analyze-spacing', { root: args.root })) as {
       gaps: SpacingValue[]
       paddings: SpacingValue[]
       totalNodes: number

@@ -64,6 +64,7 @@ export default defineCommand({
     limit: { type: 'string', description: 'Max clusters to show', default: '20' },
     'min-size': { type: 'string', description: 'Min node size in px', default: '30' },
     'min-count': { type: 'string', description: 'Min instances to form cluster', default: '2' },
+    root: { type: 'string', description: 'Scope to a node subtree by ID (default: current page)' },
     json: { type: 'boolean', description: 'Output as JSON' }
   },
   async run({ args }) {
@@ -74,7 +75,8 @@ export default defineCommand({
     const result = (await sendCommand('analyze-clusters', {
       minSize,
       minCount,
-      limit
+      limit,
+      root: args.root
     })) as { clusters: Cluster[]; totalNodes: number }
 
     if (args.json) {

@@ -70,12 +70,80 @@ export function formatBox(node: {
   return fmtBox(node.width, node.height, node.x, node.y)
 }
 
+// Auto-layout alignment words (MIN is the default = start, so it renders blank)
+const ALIGN_WORDS: Record<string, string> = {
+  MIN: '',
+  CENTER: 'center',
+  MAX: 'end',
+  SPACE_BETWEEN: 'space-between',
+  BASELINE: 'baseline'
+}
+export function alignWord(v?: string): string {
+  return v ? (ALIGN_WORDS[v] ?? '') : ''
+}
+
+// CSS-style padding shorthand: "10" | "10 20" | "1 2 3 4"
+export function formatPadding(p?: {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}): string | null {
+  if (!p) return null
+  const { top, right, bottom, left } = p
+  if (!top && !right && !bottom && !left) return null
+  if (top === right && right === bottom && bottom === left) return `${top}`
+  if (top === bottom && left === right) return `${top} ${right}`
+  return `${top} ${right} ${bottom} ${left}`
+}
+
+// FILL/HUG sizing (FIXED is default and omitted)
+export function formatSizing(h?: string, v?: string): string | null {
+  const parts: string[] = []
+  if (h && h !== 'FIXED') parts.push(`w:${h.toLowerCase()}`)
+  if (v && v !== 'FIXED') parts.push(`h:${v.toLowerCase()}`)
+  return parts.length ? parts.join(' ') : null
+}
+
+// Suffix of extra text styling: alignment, line-height, tracking, case,
+// decoration, and per-run mixed segments.
+export function formatTextExtras(node: FigmaNode): string {
+  const parts: string[] = []
+  if (node.textAlignHorizontal) parts.push(`align=${node.textAlignHorizontal.toLowerCase()}`)
+  if (node.textAlignVertical) parts.push(`valign=${node.textAlignVertical.toLowerCase()}`)
+  if (node.lineHeight) {
+    parts.push(`lh=${node.lineHeight.value}${node.lineHeight.unit === 'PERCENT' ? '%' : 'px'}`)
+  }
+  if (node.letterSpacing) {
+    const u = node.letterSpacing.unit === 'PERCENT' ? '%' : 'px'
+    parts.push(`tracking=${node.letterSpacing.value}${u}`)
+  }
+  if (node.textCase) parts.push(node.textCase.toLowerCase().replace(/_/g, '-'))
+  if (node.textDecoration) parts.push(node.textDecoration.toLowerCase())
+  let s = parts.length ? ' ' + parts.join(' ') : ''
+  if (node.segments && node.segments.length > 0) {
+    const runs = node.segments.map((seg) => {
+      const t = seg.text.length > 12 ? seg.text.slice(0, 12) + '…' : seg.text
+      return `${seg.fontStyle} ${seg.fontSize}px "${t}"`
+    })
+    s += ` [mixed: ${runs.join(' / ')}]`
+  }
+  return s
+}
+
 // Figma-specific formatters
 export function formatLayout(node: FigmaNode): string | null {
   if (!node.layoutMode || node.layoutMode === 'NONE') return null
   const dir = node.layoutMode === 'HORIZONTAL' ? 'row' : 'col'
-  const gap = node.itemSpacing ? ` gap=${node.itemSpacing}` : ''
-  return `layout: ${dir}${gap}`
+  let s = `layout: ${dir}`
+  if (node.itemSpacing) s += ` gap=${node.itemSpacing}`
+  const justify = alignWord(node.primaryAxisAlignItems)
+  if (justify) s += ` justify=${justify}`
+  const align = alignWord(node.counterAxisAlignItems)
+  if (align) s += ` align=${align}`
+  const pad = formatPadding(node.padding)
+  if (pad) s += ` pad=${pad}`
+  return s
 }
 
 export function formatText(characters?: string, maxLen = 40): string | null {
@@ -85,10 +153,12 @@ export function formatText(characters?: string, maxLen = 40): string | null {
 }
 
 export function formatFont(node: FigmaNode): string | null {
-  if (!node.fontSize) return null
+  const hasSegments = Boolean(node.segments && node.segments.length > 0)
+  if (!node.fontSize && !hasSegments) return null
   const family = node.fontFamily || ''
   const style = node.fontStyle && node.fontStyle !== 'Regular' ? ` ${node.fontStyle}` : ''
-  return `font: ${node.fontSize}px${family ? ` ${family}${style}` : ''}`
+  const size = node.fontSize ? `${node.fontSize}px` : 'mixed'
+  return `font: ${size}${family ? ` ${family}${style}` : ''}${formatTextExtras(node)}`
 }
 
 export function installHint(pkg: string): string {

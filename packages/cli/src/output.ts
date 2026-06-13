@@ -1,10 +1,19 @@
 import { ok, fail, dim, entity, list as fmtList, kv } from 'agentfmt'
 
-import { formatFill, formatStroke, formatBox, formatType } from './format.ts'
+import {
+  formatFill,
+  formatStroke,
+  formatBox,
+  formatType,
+  formatTextExtras,
+  formatPadding,
+  formatSizing,
+  alignWord
+} from './format.ts'
 
 import type { FigmaNode, FigmaPage, DeletedResult, ExportResult, StatusResult } from './types.ts'
 
-function formatNode(node: Record<string, unknown>, indent = ''): string {
+function formatNode(node: Record<string, unknown>, indent = '', showProps = false): string {
   const lines: string[] = []
   const type = formatType(node.type as string)
   const name = node.name || node.characters || ''
@@ -73,10 +82,14 @@ function formatNode(node: Record<string, unknown>, indent = ''): string {
     details.push(`overflow: hidden`)
   }
 
-  if (node.fontSize) {
-    const family = node.fontFamily || ''
-    const style = node.fontStyle || ''
-    details.push(`font: ${node.fontSize}px ${family} ${style}`.trim())
+  const hasSegments = Array.isArray(node.segments) && node.segments.length > 0
+  if (node.fontSize || hasSegments) {
+    const family = (node.fontFamily as string) || ''
+    const style = (node.fontStyle as string) || ''
+    const size = node.fontSize ? `${node.fontSize}px` : 'mixed'
+    details.push(
+      `font: ${size} ${family} ${style}`.trim() + formatTextExtras(node as unknown as FigmaNode)
+    )
   }
 
   if (node.characters && !name) {
@@ -91,8 +104,21 @@ function formatNode(node: Record<string, unknown>, indent = ''): string {
     let layoutStr = `${(node.layoutMode as string).toLowerCase()}`
     if (node.layoutWrap === 'WRAP') layoutStr += ' wrap'
     if (node.itemSpacing) layoutStr += ` gap=${node.itemSpacing}`
+    const justify = alignWord(node.primaryAxisAlignItems as string)
+    if (justify) layoutStr += ` justify=${justify}`
+    const align = alignWord(node.counterAxisAlignItems as string)
+    if (align) layoutStr += ` align=${align}`
+    const pad = formatPadding(node.padding as FigmaNode['padding'])
+    if (pad) layoutStr += ` pad=${pad}`
     details.push(`flex: ${layoutStr}`)
   }
+
+  // Layout sizing (FILL/HUG; FIXED is default and omitted)
+  const sizing = formatSizing(
+    node.layoutSizingHorizontal as string,
+    node.layoutSizingVertical as string
+  )
+  if (sizing) details.push(`sizing: ${sizing}`)
 
   // Min/max constraints
   const constraints: string[] = []
@@ -126,11 +152,12 @@ function formatNode(node: Record<string, unknown>, indent = ''): string {
     lines.push(`${indent}  ${detail}`)
   }
 
-  // Component property definitions (for component sets)
+  // Component property definitions (for component sets) — opt-in via --props,
+  // since they're noise when describing UI layout/visuals.
   const propDefs = node.componentPropertyDefinitions as
     | Record<string, { type: string; defaultValue?: string; variantOptions?: string[] }>
     | undefined
-  if (propDefs && Object.keys(propDefs).length > 0) {
+  if (showProps && propDefs && Object.keys(propDefs).length > 0) {
     lines.push('')
     lines.push(`${indent}  variants:`)
     for (const [propName, def] of Object.entries(propDefs)) {
@@ -141,11 +168,11 @@ function formatNode(node: Record<string, unknown>, indent = ''): string {
     }
   }
 
-  // Component properties (for instances)
+  // Component properties (for instances) — opt-in via --props.
   const props = node.componentProperties as
     | Record<string, { type: string; value: unknown }>
     | undefined
-  if (props && Object.keys(props).length > 0) {
+  if (showProps && props && Object.keys(props).length > 0) {
     lines.push('')
     lines.push(`${indent}  properties:`)
     for (const [propName, prop] of Object.entries(props)) {
@@ -258,7 +285,7 @@ function formatStatus(status: StatusResult): string {
   return status.pluginConnected ? ok('Plugin connected') : fail('Plugin not connected')
 }
 
-export function formatResult(result: unknown, context?: string): string {
+export function formatResult(result: unknown, context?: string, showProps = false): string {
   if (result === null || result === undefined) {
     return ''
   }
@@ -317,7 +344,7 @@ export function formatResult(result: unknown, context?: string): string {
       if (context === 'update') {
         return formatCreated(obj, 'Updated')
       }
-      return formatNode(obj)
+      return formatNode(obj, '', showProps)
     }
 
     if (obj.id && obj.name && !obj.type) {
@@ -345,11 +372,16 @@ export function formatResult(result: unknown, context?: string): string {
   return String(result)
 }
 
-export function printResult(result: unknown, jsonMode = false, context?: string): void {
+export function printResult(
+  result: unknown,
+  jsonMode = false,
+  context?: string,
+  showProps = false
+): void {
   if (jsonMode) {
     console.log(JSON.stringify(result, null, 2))
   } else {
-    console.log(formatResult(result, context))
+    console.log(formatResult(result, context, showProps))
   }
 }
 

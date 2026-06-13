@@ -50,6 +50,22 @@ export interface FigmaNode {
   fontFamily?: string
   fontStyle?: string
   fontWeight?: number
+  textAlignHorizontal?: 'LEFT' | 'CENTER' | 'RIGHT' | 'JUSTIFIED'
+  textAlignVertical?: 'TOP' | 'CENTER' | 'BOTTOM'
+  textCase?: string
+  textDecoration?: string
+  lineHeight?: { unit: 'PIXELS' | 'PERCENT'; value: number }
+  letterSpacing?: { unit: 'PIXELS' | 'PERCENT'; value: number }
+  mixed?: string[]
+  segments?: Array<{
+    text: string
+    start: number
+    end: number
+    fontFamily: string
+    fontStyle: string
+    fontSize: number
+    fontWeight: number
+  }>
   textAutoResize?: 'WIDTH_AND_HEIGHT' | 'HEIGHT' | 'NONE' | 'TRUNCATE'
   textPropertyRef?: string
   childCount?: number

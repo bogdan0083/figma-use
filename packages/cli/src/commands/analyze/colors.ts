@@ -75,13 +75,14 @@ export default defineCommand({
       default: '15'
     },
     'show-similar': { type: 'boolean', description: 'Show similar color clusters' },
+    root: { type: 'string', description: 'Scope to a node subtree by ID (default: current page)' },
     json: { type: 'boolean', description: 'Output as JSON' }
   },
   async run({ args }) {
     const limit = Number(args.limit)
     const threshold = Number(args.threshold)
 
-    const result = (await sendCommand('analyze-colors', {})) as {
+    const result = (await sendCommand('analyze-colors', { root: args.root })) as {
       colors: ColorInfo[]
       totalNodes: number
     }

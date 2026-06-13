@@ -51,11 +51,7 @@ export function loadFont(family: string, style: string): Promise<void> | void {
   return promise
 }
 
-export async function appendToParent(
-  node: SceneNode,
-  parentId?: string,
-  insertIndex?: number
-) {
+export async function appendToParent(node: SceneNode, parentId?: string, insertIndex?: number) {
   if (parentId) {
     const parent = await retry(
       () => figma.getNodeByIdAsync(parentId) as Promise<(FrameNode & ChildrenMixin) | null>,
@@ -245,6 +241,7 @@ export function serializeNode(node: BaseNode): object {
       base.fontFamily = textNode.fontName.family
       base.fontStyle = textNode.fontName.style
     }
+    serializeTextStyle(textNode, base)
   }
 
   if ('children' in node) {
@@ -252,6 +249,50 @@ export function serializeNode(node: BaseNode): object {
   }
 
   return base
+}
+
+// Serialize text styling that the basic fontName/fontSize checks miss:
+// alignment, line-height, letter-spacing, case, decoration, and — critically —
+// per-run "segments" for nodes whose font properties are figma.mixed (which the
+// `typeof === 'object'` checks silently drop). Shared by serializeNode and the
+// get-node-tree serializer so both surface the same text detail.
+export function serializeTextStyle(t: TextNode, base: Record<string, unknown>): void {
+  if (typeof t.textAlignHorizontal === 'string' && t.textAlignHorizontal !== 'LEFT') {
+    base.textAlignHorizontal = t.textAlignHorizontal
+  }
+  if (typeof t.textAlignVertical === 'string' && t.textAlignVertical !== 'TOP') {
+    base.textAlignVertical = t.textAlignVertical
+  }
+  if (typeof t.textCase === 'string' && t.textCase !== 'ORIGINAL') {
+    base.textCase = t.textCase
+  }
+  if (typeof t.textDecoration === 'string' && t.textDecoration !== 'NONE') {
+    base.textDecoration = t.textDecoration
+  }
+  const round2 = (v: number): number => Math.round(v * 100) / 100
+  const lh = t.lineHeight
+  if (lh && typeof lh === 'object' && 'unit' in lh && lh.unit !== 'AUTO') {
+    base.lineHeight = { unit: lh.unit, value: round2((lh as { value: number }).value) }
+  }
+  const ls = t.letterSpacing
+  if (ls && typeof ls === 'object' && 'value' in ls && ls.value !== 0) {
+    base.letterSpacing = { unit: ls.unit, value: round2(ls.value) }
+  }
+  // Mixed text-run styling — resolve per-character runs instead of dropping them.
+  const mixable = ['fontName', 'fontSize', 'fontWeight'] as const
+  const mixedFields = mixable.filter((f) => t[f] === figma.mixed)
+  if (mixedFields.length > 0) {
+    base.mixed = mixedFields
+    base.segments = t.getStyledTextSegments(['fontName', 'fontSize', 'fontWeight']).map((seg) => ({
+      text: seg.characters,
+      start: seg.start,
+      end: seg.end,
+      fontFamily: seg.fontName.family,
+      fontStyle: seg.fontName.style,
+      fontSize: seg.fontSize,
+      fontWeight: seg.fontWeight
+    }))
+  }
 }
 
 export function serializePaint(paint: Paint): object {

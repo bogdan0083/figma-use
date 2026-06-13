@@ -18,13 +18,14 @@ export default defineCommand({
   args: {
     limit: { type: 'string', description: 'Max styles to show', default: '30' },
     'group-by': { type: 'string', description: 'Group by: family, size, weight', default: '' },
+    root: { type: 'string', description: 'Scope to a node subtree by ID (default: current page)' },
     json: { type: 'boolean', description: 'Output as JSON' }
   },
   async run({ args }) {
     const limit = Number(args.limit)
     const groupBy = args['group-by']
 
-    const result = (await sendCommand('analyze-typography', {})) as {
+    const result = (await sendCommand('analyze-typography', { root: args.root })) as {
       styles: TypographyStyle[]
       totalTextNodes: number
     }

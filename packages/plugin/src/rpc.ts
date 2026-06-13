@@ -1,5 +1,5 @@
-import svgpath from 'svgpath'
 import { hierarchy, treemap, treemapSquarify, treemapBinary } from 'd3-hierarchy'
+import svgpath from 'svgpath'
 
 import {
   queryNodes,
@@ -8,6 +8,7 @@ import {
   loadFont,
   appendToParent,
   serializeNode,
+  serializeTextStyle,
   serializePaint,
   rgbToHex,
   expandHex,
@@ -175,6 +176,26 @@ const NEEDS_ALL_PAGES = new Set([
 ])
 
 let allPagesLoaded = false
+
+// Collect nodes for the analyze-* commands, optionally scoped to a root subtree.
+// Without a root id, falls back to the whole current page (previous behavior).
+// With a root id, includes the root node itself plus all matching descendants.
+async function collectScoped(
+  rootId: unknown,
+  filter: (n: SceneNode) => boolean
+): Promise<SceneNode[]> {
+  if (typeof rootId === 'string' && rootId) {
+    const root = await figma.getNodeByIdAsync(rootId)
+    if (!root) throw new Error(`Node not found: ${rootId}`)
+    const out: SceneNode[] = []
+    if ('type' in root && filter(root as SceneNode)) out.push(root as SceneNode)
+    if ('findAll' in root) {
+      out.push(...(root as ChildrenMixin & SceneNode).findAll(filter))
+    }
+    return out
+  }
+  return figma.currentPage.findAll(filter)
+}
 
 async function handleCommand(command: string, args?: unknown): Promise<unknown> {
   switch (command) {
@@ -580,15 +601,18 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
             const weight = styleToWeight[t.fontName.style] || 400
             if (weight !== 400) base.fontWeight = weight
           }
+          // Alignment, line-height, letter-spacing, case, decoration + mixed runs.
+          serializeTextStyle(t, base)
           // Export component property references for text
           if (t.componentPropertyReferences?.characters) {
             base.textPropertyRef = t.componentPropertyReferences.characters
           }
         }
 
-        // Vector paths (SVG data)
+        // Vector paths: emit a compact marker instead of dumping the full SVG
+        // path data, which bloats tree JSON and is useless for design description.
         if ('vectorPaths' in n && Array.isArray(n.vectorPaths) && n.vectorPaths.length > 0) {
-          base.vectorPaths = (n as VectorNode).vectorPaths
+          base.vectorPathCount = (n as VectorNode).vectorPaths.length
         }
 
         if ('children' in n && (n as FrameNode).children) {
@@ -1283,7 +1307,11 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
     }
 
     case 'set-opacity': {
-      const { id, opacity, value } = args as { id: string; opacity?: number; value?: string | number }
+      const { id, opacity, value } = args as {
+        id: string
+        opacity?: number
+        value?: string | number
+      }
       const node = (await figma.getNodeByIdAsync(id)) as SceneNode | null
       if (!node || !('opacity' in node)) throw new Error('Node not found')
       node.opacity = opacity ?? Number(value)
@@ -1575,20 +1603,32 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
       const a = args as Record<string, unknown>
       const id = a.id as string
       const mode = (typeof a.mode === 'string' ? a.mode.toUpperCase() : undefined) as
-        | 'HORIZONTAL' | 'VERTICAL' | 'GRID' | 'NONE' | undefined
+        | 'HORIZONTAL'
+        | 'VERTICAL'
+        | 'GRID'
+        | 'NONE'
+        | undefined
       const wrap = a.wrap as boolean | undefined
-      const itemSpacing = (a.itemSpacing ?? (a.gap !== undefined ? Number(a.gap) : undefined)) as number | undefined
+      const itemSpacing = (a.itemSpacing ?? (a.gap !== undefined ? Number(a.gap) : undefined)) as
+        | number
+        | undefined
       const counterSpacing = a.counterSpacing as number | undefined
       const primaryAlign = (a.primaryAlign ?? a.align) as string | undefined
       const counterAlign = (a.counterAlign ?? a['counter-align']) as string | undefined
       const sizingH = a.sizingH as string | undefined
       const sizingV = a.sizingV as string | undefined
-      const gridColumnSizes = a.gridColumnSizes as Array<{ type: string; value?: number }> | undefined
+      const gridColumnSizes = a.gridColumnSizes as
+        | Array<{ type: string; value?: number }>
+        | undefined
       const gridRowSizes = a.gridRowSizes as Array<{ type: string; value?: number }> | undefined
-      const gridColumnGap = (a.gridColumnGap ?? (a['col-gap'] !== undefined ? Number(a['col-gap']) : undefined)) as number | undefined
-      const gridRowGap = (a.gridRowGap ?? (a['row-gap'] !== undefined ? Number(a['row-gap']) : undefined)) as number | undefined
+      const gridColumnGap = (a.gridColumnGap ??
+        (a['col-gap'] !== undefined ? Number(a['col-gap']) : undefined)) as number | undefined
+      const gridRowGap = (a.gridRowGap ??
+        (a['row-gap'] !== undefined ? Number(a['row-gap']) : undefined)) as number | undefined
       // Accept padding as number, string ("16" or "8,16,8,16"), or object
-      let padding = a.padding as { top: number; right: number; bottom: number; left: number } | undefined
+      let padding = a.padding as
+        | { top: number; right: number; bottom: number; left: number }
+        | undefined
       if (typeof a.padding === 'number') {
         const p = a.padding
         padding = { top: p, right: p, bottom: p, left: p }
@@ -1598,7 +1638,12 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
           const p = parts[0] || 0
           padding = { top: p, right: p, bottom: p, left: p }
         } else if (parts.length === 4) {
-          padding = { top: parts[0] || 0, right: parts[1] || 0, bottom: parts[2] || 0, left: parts[3] || 0 }
+          padding = {
+            top: parts[0] || 0,
+            right: parts[1] || 0,
+            bottom: parts[2] || 0,
+            left: parts[3] || 0
+          }
         }
       }
       const node = (await figma.getNodeByIdAsync(id)) as FrameNode | null
@@ -1828,11 +1873,16 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
     case 'boolean-exclude':
     case 'boolean-operation': {
       const opMap: Record<string, string> = {
-        'boolean-union': 'UNION', 'boolean-subtract': 'SUBTRACT',
-        'boolean-intersect': 'INTERSECT', 'boolean-exclude': 'EXCLUDE'
+        'boolean-union': 'UNION',
+        'boolean-subtract': 'SUBTRACT',
+        'boolean-intersect': 'INTERSECT',
+        'boolean-exclude': 'EXCLUDE'
       }
       const operation = ((args as Record<string, unknown>).operation || opMap[command]) as
-        'UNION' | 'SUBTRACT' | 'INTERSECT' | 'EXCLUDE'
+        | 'UNION'
+        | 'SUBTRACT'
+        | 'INTERSECT'
+        | 'EXCLUDE'
       const ids = toIdArray((args as { ids: string | string[] }).ids)
       const nodes = await Promise.all(ids.map((id) => figma.getNodeByIdAsync(id)))
       const validNodes = nodes.filter((n): n is SceneNode => n !== null && 'parent' in n)
@@ -3021,7 +3071,12 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
     }
 
     case 'create-variable': {
-      const { name, collection: collectionId, type, value } = args as {
+      const {
+        name,
+        collection: collectionId,
+        type,
+        value
+      } = args as {
         name: string
         collection: string
         type: string
@@ -3042,7 +3097,12 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
     }
 
     case 'set-variable-value': {
-      const { id, modeId, mode, value } = args as { id: string; modeId?: string; mode?: string; value: string }
+      const { id, modeId, mode, value } = args as {
+        id: string
+        modeId?: string
+        mode?: string
+        value: string
+      }
       const resolvedModeId = modeId || mode
       if (!resolvedModeId) throw new Error('Mode ID required')
       const variable = await figma.variables.getVariableByIdAsync(id)
@@ -3061,9 +3121,11 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
 
     case 'bind-variable': {
       const a = args as {
-        nodeId?: string; node?: string
+        nodeId?: string
+        node?: string
         field: string
-        variableId?: string; variable?: string
+        variableId?: string
+        variable?: string
       }
       const nodeId = a.nodeId || a.node
       const variableId = a.variableId || a.variable
@@ -3637,7 +3699,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
           : `${node.type}:${wBucket}x${hBucket}`
       }
 
-      const nodes = figma.currentPage.findAll()
+      const nodes = await collectScoped((args as { root?: string })?.root, () => true)
       const clusters = new Map<
         string,
         Array<{
@@ -3772,7 +3834,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
         }
       }
 
-      const nodes = figma.currentPage.findAll()
+      const nodes = await collectScoped((args as { root?: string })?.root, () => true)
       for (const node of nodes) {
         await extractColors(node)
       }
@@ -3811,7 +3873,10 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
         }
       }
 
-      const nodes = figma.currentPage.findAll((n) => n.type === 'TEXT') as TextNode[]
+      const nodes = (await collectScoped(
+        (args as { root?: string })?.root,
+        (n) => n.type === 'TEXT'
+      )) as TextNode[]
 
       for (const node of nodes) {
         const font = node.fontName
@@ -3827,8 +3892,8 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
             : lh.unit === 'AUTO'
               ? 'auto'
               : lh.unit === 'PERCENT'
-                ? `${lh.value}%`
-                : `${lh.value}px`
+                ? `${Math.round(lh.value * 100) / 100}%`
+                : `${Math.round(lh.value * 100) / 100}px`
 
         const styleId =
           node.textStyleId && typeof node.textStyleId === 'string' ? node.textStyleId : null
@@ -3860,7 +3925,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
       const gaps = new Map<number, { count: number; nodes: string[] }>()
       const paddings = new Map<number, { count: number; nodes: string[] }>()
 
-      const nodes = figma.currentPage.findAll()
+      const nodes = await collectScoped((args as { root?: string })?.root, () => true)
 
       for (const node of nodes) {
         if (!('layoutMode' in node) || node.layoutMode === 'NONE') continue
@@ -4713,8 +4778,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
         const totalArea = sizes.reduce((sum, s) => sum + s.width * s.height, 0)
         const boundingWidth = width ?? Math.ceil(Math.sqrt(totalArea) * 1.4)
 
-        const avgAspect =
-          sizes.reduce((sum, s) => sum + s.width / s.height, 0) / sizes.length
+        const avgAspect = sizes.reduce((sum, s) => sum + s.width / s.height, 0) / sizes.length
         const boundingHeight = Math.ceil(boundingWidth / avgAspect)
 
         const root = hierarchy({
@@ -4736,8 +4800,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
         }
       } else {
         // grid (default)
-        const colCount =
-          cols ?? Math.ceil(Math.sqrt(nodes.length))
+        const colCount = cols ?? Math.ceil(Math.sqrt(nodes.length))
         const colWidths: number[] = []
         const rowHeights: number[] = []
         const rowCount = Math.ceil(nodes.length / colCount)
