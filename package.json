@@ -22,8 +22,8 @@
     "url": "git+https://github.com/dannote/figma-use.git"
   },
   "bin": {
-    "figma-fast": "bin/figma-fast.js",
-    "figma-use": "bin/figma-use.js"
+    "figma-fast-fork": "bin/figma-fast.js",
+    "figma-use-fork": "bin/figma-use.js"
   },
   "files": [
     "bin",

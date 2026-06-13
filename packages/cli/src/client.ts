@@ -36,7 +36,7 @@ function getPluginDir(): string {
 import { existsSync, readFileSync, writeFileSync, statSync } from 'fs'
 import { tmpdir } from 'os'
 
-const RPC_CACHE_PATH = join(tmpdir(), 'figma-use-rpc-cache.json')
+const RPC_CACHE_PATH = join(tmpdir(), 'figma-use-fork-rpc-cache.json')
 const FIGMA_API_READY_CHECK =
   '(() => { const api = window.__figmaPluginApi; return !!api && typeof api.getNodeByIdAsync === "function" && typeof api.loadFontAsync === "function"; })()'
 
