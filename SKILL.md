@@ -518,7 +518,18 @@ Human-readable by default — **prefer this to save tokens**. Use `--json` only 
 
 Format: `session:local` (e.g., `1:23`). Inside instances: `I<instance-id>;<internal-id>`.
 
-Get IDs from `figma-use selection get` or `figma-use node tree`.
+Get IDs from `figma-use selection get` or `figma-use node tree --ids`.
+
+`node tree` is compact by default. It prefers visible text content over node names,
+summarizes repeated table rows, hides IDs unless `--ids` is passed, and keeps the old
+exhaustive output behind `--raw`/`--verbose`. Use `--profile content` for copy-only
+inventory, and `--profile handoff` or `node describe <id>` when you want a Markdown layout
+handoff with a style legend.
+
+`node get` and `node tree` resolve backing cell context for text nodes by default when a
+separate filled rectangle sits behind the text. Use the reported `cell`, `inset`, and
+`behind` fields for table/grid implementation measurements; pass `--no-context` only when
+you need raw node-only output.
 
 ## Colors
 

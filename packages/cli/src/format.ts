@@ -105,6 +105,22 @@ export function formatSizing(h?: string, v?: string): string | null {
   return parts.length ? parts.join(' ') : null
 }
 
+export function formatCellContext(node: Pick<FigmaNode, 'context'>): string[] {
+  const ctx = node.context
+  if (!ctx) return []
+
+  const { cell, inset, backing } = ctx
+  const insets =
+    inset.top === inset.bottom
+      ? `${inset.left} ${inset.right}`
+      : `${inset.top} ${inset.right} ${inset.bottom} ${inset.left}`
+  const fill = backing.fill ? ` ${backing.fill}` : ''
+  return [
+    `cell: ${Math.round(cell.width)}×${Math.round(cell.height)}  inset: ${insets}`,
+    `behind: ${formatType(backing.type)}${fill} (${backing.id})`
+  ]
+}
+
 // Suffix of extra text styling: alignment, line-height, tracking, case,
 // decoration, and per-run mixed segments.
 export function formatTextExtras(node: FigmaNode): string {

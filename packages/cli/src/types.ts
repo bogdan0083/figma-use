@@ -6,6 +6,8 @@ export interface FigmaNode {
   y?: number
   width?: number
   height?: number
+  absoluteBox?: { x: number; y: number; width: number; height: number }
+  context?: FigmaNodeContext
   fills?: FigmaPaint[]
   strokes?: FigmaPaint[]
   strokeWeight?: number
@@ -25,7 +27,7 @@ export interface FigmaNode {
   visible?: boolean
   locked?: boolean
   rotation?: number
-  layoutMode?: 'NONE' | 'HORIZONTAL' | 'VERTICAL'
+  layoutMode?: 'NONE' | 'HORIZONTAL' | 'VERTICAL' | 'GRID'
   layoutWrap?: 'NO_WRAP' | 'WRAP'
   layoutPositioning?: 'AUTO' | 'ABSOLUTE'
   layoutGrow?: number
@@ -82,6 +84,13 @@ export interface FigmaEffect {
   offset?: { x: number; y: number }
   spread?: number
   blendMode?: string
+}
+
+export interface FigmaNodeContext {
+  cell: { width: number; height: number }
+  inset: { top: number; right: number; bottom: number; left: number }
+  backing: { id: string; type: string; fill?: string }
+  stack?: Array<{ id: string; type: string; width: number; height: number; fill?: string }>
 }
 
 export interface FigmaPaint {

@@ -70,7 +70,7 @@ describe('node', () => {
   })
 
   test('tree returns formatted tree', async () => {
-    const output = (await run(`node tree ${testFrameId}`, false)) as string
+    const output = (await run(`node tree ${testFrameId} --ids`, false)) as string
     expect(output).toContain('frame')
     expect(output).toContain(testFrameId)
     expect(output).toContain('nodes')

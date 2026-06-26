@@ -6,6 +6,7 @@ import bounds from './bounds.ts'
 import children from './children.ts'
 import clone from './clone.ts'
 import deleteCmd from './delete.ts'
+import describe from './describe.ts'
 import get from './get.ts'
 import move from './move.ts'
 import rename from './rename.ts'
@@ -20,6 +21,7 @@ export default defineCommand({
   subCommands: {
     get,
     tree,
+    describe,
     children,
     ancestors,
     bindings,

@@ -101,9 +101,16 @@ figma-use set minmax <id> --min-width 100 --max-width 500
 ```bash
 figma-use node get <id>                    # Get node properties
 figma-use node get <id> --json             # JSON output
+figma-use node get <id> --no-context       # Disable backing cell context
 figma-use node tree                        # Page structure as tree
 figma-use node tree --depth 3              # Limit depth
 figma-use node tree <id>                   # Tree from specific node
+figma-use node tree <id> --no-context      # Disable backing cell context
+figma-use node tree <id> --ids             # Include node IDs in compact output
+figma-use node tree <id> --raw             # Previous exhaustive tree output
+figma-use node tree <id> --profile content # Copy inventory only
+figma-use node tree <id> --profile handoff # Markdown layout handoff
+figma-use node describe <id>               # Concise Markdown layout summary
 figma-use node children <id>               # List direct children
 figma-use node ancestors <id>              # Get parent chain to root
 figma-use node ancestors <id> --depth 5    # Limit ancestor depth

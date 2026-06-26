@@ -329,11 +329,19 @@ Page tree in readable form:
 
 ```
 $ figma-use node tree
-[0] frame "Card" (1:23)
-    400×300 at (0, 0) | fill: #FFFFFF | layout: col gap=16
-  [0] text "Title" (1:24)
-      "Hello World" | 24px Inter Bold
+frame "Card" — 400×300 @ (0, 0); layout: col gap=16; fill #FFFFFF
+  [0] text "Hello World" — 120×24
 ```
+
+`node tree` is compact by default: text content is primary, repeated table rows are
+summarized, and node IDs are hidden unless you pass `--ids`. Use `--raw` or `--verbose`
+for the previous exhaustive per-node tree. Use `--profile content` for copy-only output,
+`--profile handoff` or `node describe <id>` for a Markdown layout summary with style
+legends.
+
+For text over separate backing rectangles (for example table cells), `node get` and
+`node tree` include resolved cell size/inset context when found. Pass `--no-context` to
+disable that extra resolution.
 
 Export any node or screenshot with one command.
 

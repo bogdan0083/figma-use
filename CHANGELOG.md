@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Backing cell context in describe output** — `node get` and `node tree` now resolve visible backing rectangles behind text nodes by default, reporting cell size, inset, and backing fill when found. Use `--no-context` to disable.
+- **Compact node tree and describe output** — `node tree` now defaults to compact, content-first output with table/repeated-row summaries, optional `--ids`, `--profile content|handoff|raw`, and `--raw`/`--verbose` for the previous exhaustive tree. Added `node describe` for Markdown layout summaries with style legends.
+
+### Fixed
+
+- **Figma Rspack bootstrap after desktop updates** — RPC injection now captures either the legacy Webpack or new Rspack module runtime and validates the real plugin API before caching it. Fixes `rspackChunk...`/`loadFontAsync` bootstrap failures after recent Figma updates.
+
 ## [0.13.3] - 2026-04-25
 
 ### Fixed

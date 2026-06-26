@@ -89,43 +89,96 @@ async function buildRpcBundle(): Promise<{ code: string; hash: string }> {
 
 const FIGMA_API_BOOTSTRAP = `
 (function() {
-  if (window.__figmaPluginApi && typeof window.__figmaPluginApi.getNodeByIdAsync === 'function' && typeof window.__figmaPluginApi.loadFontAsync === 'function') return 'already available';
+  const isPluginApi = api => !!api && typeof api.getNodeByIdAsync === 'function' && typeof api.loadFontAsync === 'function';
+  const getPluginApi = result => (result && result.vm && result.vm.scope) ? result.vm.scope.figma : result;
+  const tryFactory = (factory, options) => {
+    try {
+      const api = getPluginApi(factory(options));
+      return isPluginApi(api) ? api : null;
+    } catch {
+      return null;
+    }
+  };
 
-  if (!window.__webpackRequire__) {
-    window.webpackChunk_figma_web_bundler.push([
+  if (isPluginApi(window.__figmaPluginApi)) return 'already available';
+
+  if (!window.__figmaUseRequire__ || !window.__figmaUseRequire__.m) {
+    const chunk = window.webpackChunk_figma_web_bundler || window.rspackChunk_figma_web_bundler;
+    if (!chunk || typeof chunk.push !== 'function') {
+      throw new Error('Could not find Figma module chunk runtime');
+    }
+
+    let capturedRequire;
+    chunk.push([
       ['__figma_use_' + Date.now()], {},
-      r => window.__webpackRequire__ = r
+      r => capturedRequire = r
     ]);
+
+    if (!capturedRequire || !capturedRequire.m) {
+      throw new Error('Could not capture Figma module runtime');
+    }
+
+    window.__figmaUseRequire__ = capturedRequire;
   }
 
-  const r = window.__webpackRequire__;
-  let defineVm;
+  // Keep the historical name as an alias for other debug helpers.
+  window.__webpackRequire__ = window.__figmaUseRequire__;
+
+  const r = window.__figmaUseRequire__;
+
   for (const id in r.m) {
-    if (r.m[id].toString().includes('apiMode:e,pluginID')) {
-      const hit = Object.values(r(id)).find(
-        v => typeof v === 'function' && v.toString().includes('apiMode')
-      );
-      if (hit) { defineVm = hit; break; }
+    const source = r.m[id].toString();
+    if (!source.includes('vm.scope.figma') || !source.includes('disableWebpageSync')) continue;
+
+    const exports = r(id);
+    for (const value of Object.values(exports)) {
+      if (typeof value !== 'function') continue;
+      const api = tryFactory(value, { enableNativeJsx: false, sceneGraph: null });
+      if (api) {
+        window.__figmaPluginApi = api;
+        return 'bootstrapped';
+      }
     }
   }
 
-  if (!defineVm) throw new Error('Could not find defineVmFunction in Figma internals');
+  const vmOptions = [
+    {
+      apiMode: { type: 'PLUGIN', noOpUI: true },
+      pluginID: '',
+      enableNativeJsx: false,
+      disableWebpageSync: true,
+      sceneGraph: null
+    },
+    {
+      apiMode: 'PLUGIN',
+      pluginID: 'figma-use-bridge',
+      enableNativeJsx: false,
+      disableWebpageSync: false,
+      sceneGraph: null
+    }
+  ];
 
-  // The wrapper may return figma directly or {vm: {scope: {figma}}}
-  const result = defineVm({
-    apiMode: 'PLUGIN',
-    pluginID: 'figma-use-bridge',
-    enableNativeJsx: false,
-    disableWebpageSync: false,
-    sceneGraph: null
-  });
+  for (const id in r.m) {
+    const source = r.m[id].toString();
+    if (!source.includes('apiMode') || !source.includes('pluginID') || !source.includes('sceneGraph')) continue;
 
-  // Store on a custom property - window.figma is a non-configurable
-  // getter/setter controlled by Figma that discards assignments
-  window.__figmaPluginApi = (result && result.vm && result.vm.scope)
-    ? result.vm.scope.figma
-    : result;
-  return 'bootstrapped';
+    const exports = r(id);
+    for (const value of Object.values(exports)) {
+      if (typeof value !== 'function') continue;
+      const fnSource = value.toString();
+      if (!fnSource.includes('apiMode') || !fnSource.includes('sceneGraph')) continue;
+
+      for (const options of vmOptions) {
+        const api = tryFactory(value, options);
+        if (api) {
+          window.__figmaPluginApi = api;
+          return 'bootstrapped';
+        }
+      }
+    }
+  }
+
+  throw new Error('Could not find Figma plugin API bootstrap in Figma internals');
 })()
 `
 
@@ -210,7 +263,12 @@ export async function getStatus(): Promise<{
 }> {
   try {
     await ensureRpcInjected()
-    const fileName = await cdpEval<string>('figma.root.name')
+    const fileName = await cdpEval<string | null>(`
+      (() => {
+        const api = window.__figmaPluginApi || (typeof figma !== 'undefined' ? figma : undefined);
+        return api && api.root ? api.root.name : null;
+      })()
+    `)
     return { connected: true, fileName }
   } catch {
     return { connected: false }

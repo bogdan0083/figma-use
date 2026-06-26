@@ -395,17 +395,30 @@ export async function getVersions(fileKey?: string, limit = 20): Promise<Version
 }
 
 const WEBPACK_INIT = `
-if (!window.__webpackRequire__) {
-  window.webpackChunk_figma_web_bundler.push([
+if (!window.__figmaUseRequire__ || !window.__figmaUseRequire__.m) {
+  const chunk = window.webpackChunk_figma_web_bundler || window.rspackChunk_figma_web_bundler;
+  if (!chunk || typeof chunk.push !== 'function') {
+    throw new Error('Could not find Figma module chunk runtime');
+  }
+
+  let capturedRequire;
+  chunk.push([
     ['__figma_use_' + Date.now()], {},
-    r => window.__webpackRequire__ = r
+    r => capturedRequire = r
   ]);
+
+  if (!capturedRequire || !capturedRequire.m) {
+    throw new Error('Could not capture Figma module runtime');
+  }
+
+  window.__figmaUseRequire__ = capturedRequire;
 }
+window.__webpackRequire__ = window.__figmaUseRequire__;
 `
 
 const WEBPACK_FIND = `
 window.__findExport = (signature, predicate) => {
-  const r = window.__webpackRequire__;
+  const r = window.__figmaUseRequire__;
   for (const id in r.m) {
     if (r.m[id].toString().includes(signature)) {
       const hit = Object.values(r(id)).find(predicate);

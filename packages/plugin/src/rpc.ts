@@ -32,6 +32,213 @@ function toIdArray(ids: string | string[] | undefined): string[] {
   return ids.split(/[\s,]+/).filter(Boolean)
 }
 
+type AbsoluteBox = { x: number; y: number; width: number; height: number }
+
+type BackingContext = {
+  absoluteBox: AbsoluteBox
+  context: {
+    cell: { width: number; height: number }
+    inset: { top: number; right: number; bottom: number; left: number }
+    backing: { id: string; type: string; fill?: string }
+    stack: Array<{ id: string; type: string; width: number; height: number; fill?: string }>
+  }
+}
+
+type ContextCandidate = {
+  node: SceneNode
+  id: string
+  enter: number
+  exit: number
+  box: AbsoluteBox
+  fill?: string
+  area: number
+}
+
+type ContextIndex = {
+  // Pre-order [enter, exit] interval per scene node, so ancestry is an O(1)
+  // integer range check instead of an O(depth) parent-chain walk.
+  spans: Map<string, { enter: number; exit: number }>
+  candidates: ContextCandidate[]
+}
+
+function roundBox(box: Rect): AbsoluteBox {
+  return {
+    x: Math.round(box.x),
+    y: Math.round(box.y),
+    width: Math.round(box.width),
+    height: Math.round(box.height)
+  }
+}
+
+function firstVisibleFill(node: SceneNode): string | undefined {
+  if (!('fills' in node) || !Array.isArray(node.fills)) return undefined
+  const fill = node.fills.find((paint: Paint) => paint.visible !== false)
+  if (!fill) return undefined
+  if (fill.type === 'SOLID') return rgbToHex(fill.color)
+  return fill.type.toLowerCase()
+}
+
+function hasVisibleFill(node: SceneNode): boolean {
+  return Boolean(firstVisibleFill(node))
+}
+
+function chooseContextSearchRoot(node: BaseNode): BaseNode {
+  const containerName = /\b(table|grid|section)\b/i
+  let current: BaseNode = node
+  let root: BaseNode = node
+  for (let depth = 0; depth < 4 && current.parent && current.parent.type !== 'DOCUMENT'; depth++) {
+    current = current.parent
+    root = current
+    if (containerName.test(current.name)) break
+  }
+  return root
+}
+
+function buildContextIndex(root: BaseNode): ContextIndex {
+  const spans = new Map<string, { enter: number; exit: number }>()
+  const candidates: ContextCandidate[] = []
+  let order = 0
+
+  // DFS pre-order. Each scene node gets an [enter, exit] interval covering its
+  // whole subtree, so ancestry between any two nodes is a constant-time range
+  // check later (no per-pair parent-chain walks into the scene graph).
+  const visit = (node: BaseNode): number => {
+    let maxOrder = -1
+    let span: { enter: number; exit: number } | undefined
+
+    if ('type' in node && node.type !== 'PAGE' && node.type !== 'DOCUMENT') {
+      const sceneNode = node as SceneNode
+      const enter = order++
+      span = { enter, exit: enter }
+      spans.set(sceneNode.id, span)
+      maxOrder = enter
+
+      const box = 'absoluteBoundingBox' in sceneNode ? sceneNode.absoluteBoundingBox : null
+      if (box && hasVisibleFill(sceneNode)) {
+        candidates.push({
+          node: sceneNode,
+          id: sceneNode.id,
+          enter,
+          exit: enter, // backfilled once the subtree is fully visited
+          box: roundBox(box),
+          fill: firstVisibleFill(sceneNode),
+          area: box.width * box.height
+        })
+      }
+    }
+
+    if ('children' in node) {
+      for (const child of (node as ChildrenMixin).children) {
+        const childMax = visit(child)
+        if (childMax > maxOrder) maxOrder = childMax
+      }
+    }
+
+    if (span) span.exit = maxOrder
+    return maxOrder
+  }
+
+  visit(root)
+
+  for (const candidate of candidates) {
+    candidate.exit = spans.get(candidate.id)!.exit
+  }
+
+  return { spans, candidates }
+}
+
+function resolveBackingContext(node: BaseNode, index: ContextIndex): BackingContext | undefined {
+  if (!('type' in node) || node.type !== 'TEXT') return undefined
+  const sceneNode = node as SceneNode
+  const targetBoxRaw = 'absoluteBoundingBox' in sceneNode ? sceneNode.absoluteBoundingBox : null
+  if (!targetBoxRaw) return undefined
+  const targetSpan = index.spans.get(sceneNode.id)
+  if (!targetSpan) return undefined
+  const targetId = sceneNode.id
+  const targetEnter = targetSpan.enter
+  const targetExit = targetSpan.exit
+
+  const tolerance = 1
+  const target = roundBox(targetBoxRaw)
+  const targetLeft = target.x
+  const targetTop = target.y
+  const targetRight = target.x + target.width
+  const targetBottom = target.y + target.height
+  const targetArea = Math.max(1, target.width * target.height)
+  const targetCenterX = target.x + target.width / 2
+  const targetCenterY = target.y + target.height / 2
+
+  const containsOrCovers = (box: AbsoluteBox): boolean => {
+    const left = box.x
+    const top = box.y
+    const right = box.x + box.width
+    const bottom = box.y + box.height
+    const contains =
+      left <= targetLeft + tolerance &&
+      top <= targetTop + tolerance &&
+      right >= targetRight - tolerance &&
+      bottom >= targetBottom - tolerance
+    if (contains) return true
+
+    const coversCenter =
+      left <= targetCenterX && right >= targetCenterX && top <= targetCenterY && bottom >= targetCenterY
+    const overlapWidth = Math.max(0, Math.min(right, targetRight) - Math.max(left, targetLeft))
+    const overlapHeight = Math.max(0, Math.min(bottom, targetBottom) - Math.max(top, targetTop))
+    return coversCenter || (overlapWidth * overlapHeight) / targetArea >= 0.8
+  }
+
+  const matches = index.candidates
+    .filter((candidate) => {
+      if (candidate.id === targetId) return false
+      // Skip if candidate is an ancestor of the target (interval contains it)
+      // or the target is an ancestor of the candidate.
+      if (candidate.enter <= targetEnter && targetEnter <= candidate.exit) return false
+      if (targetEnter <= candidate.enter && candidate.enter <= targetExit) return false
+      return containsOrCovers(candidate.box)
+    })
+    .sort((a, b) => {
+      const behindA = a.enter < targetEnter ? 0 : 1
+      const behindB = b.enter < targetEnter ? 0 : 1
+      return a.area - b.area || behindA - behindB || b.enter - a.enter
+    })
+
+  const backing = matches[0]
+  if (!backing) return undefined
+
+  const backingRight = backing.box.x + backing.box.width
+  const backingBottom = backing.box.y + backing.box.height
+  const inset = {
+    top: Math.round(targetTop - backing.box.y),
+    right: Math.round(backingRight - targetRight),
+    bottom: Math.round(backingBottom - targetBottom),
+    left: Math.round(targetLeft - backing.box.x)
+  }
+
+  return {
+    absoluteBox: target,
+    context: {
+      cell: { width: backing.box.width, height: backing.box.height },
+      inset,
+      backing: { id: backing.node.id, type: backing.node.type, fill: backing.fill },
+      stack: matches.map((candidate) => ({
+        id: candidate.node.id,
+        type: candidate.node.type,
+        width: candidate.box.width,
+        height: candidate.box.height,
+        fill: candidate.fill
+      }))
+    }
+  }
+}
+
+function attachBackingContext(base: Record<string, unknown>, node: BaseNode, index?: ContextIndex): void {
+  if (!index) return
+  const resolved = resolveBackingContext(node, index)
+  if (!resolved) return
+  base.absoluteBox = resolved.absoluteBox
+  base.context = resolved.context
+}
+
 // Fast node creation for batch operations - skips full serialization
 async function createNodeFast(
   command: string,
@@ -159,23 +366,19 @@ async function createNodeFast(
   return node
 }
 
-// Commands that need access to nodes on other pages
-const NEEDS_ALL_PAGES = new Set([
-  'get-node-info',
-  'get-node-tree',
-  'get-node-children',
-  'set-parent',
-  'clone-node',
-  'delete-node',
-  'get-pages',
-  'set-current-page',
-  'get-components',
-  'get-styles',
-  'export-node',
-  'screenshot'
-])
+// Commands that truly need a whole-document traversal.
+// Known-node commands should use getNodeByIdAsync() directly: forcing
+// loadAllPagesAsync() for a single node makes large files (dozens of pages)
+// slow or effectively unusable.
+const NEEDS_ALL_PAGES = new Set<string>()
 
 let allPagesLoaded = false
+
+function normalizeNodeId(id: string): string {
+  const urlNodeId = id.match(/[?&]node-id=([^&#]+)/)?.[1]
+  const rawId = urlNodeId ? decodeURIComponent(urlNodeId) : id
+  return rawId.replace(/^(\d+)-(\d+)$/, '$1:$2')
+}
 
 // Collect nodes for the analyze-* commands, optionally scoped to a root subtree.
 // Without a root id, falls back to the whole current page (previous behavior).
@@ -302,14 +505,19 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
       return figma.currentPage.selection.map(serializeNode)
 
     case 'get-node-info': {
-      const { id } = args as { id: string }
-      const node = await figma.getNodeByIdAsync(id)
-      return node ? serializeNode(node) : null
+      const { id, context = true } = args as { id: string; context?: boolean }
+      const node = await figma.getNodeByIdAsync(normalizeNodeId(id))
+      if (!node) return null
+      const result = serializeNode(node) as Record<string, unknown>
+      if (context) {
+        attachBackingContext(result, node, buildContextIndex(chooseContextSearchRoot(node)))
+      }
+      return result
     }
 
     case 'get-ancestors': {
       const { id, depth = 10 } = args as { id: string; depth?: number }
-      let node = await figma.getNodeByIdAsync(id)
+      let node = await figma.getNodeByIdAsync(normalizeNodeId(id))
       if (!node) throw new Error('Node not found')
 
       const ancestors: Array<{
@@ -334,7 +542,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
 
     case 'get-node-bindings': {
       const { id } = args as { id: string }
-      const node = (await figma.getNodeByIdAsync(id)) as SceneNode | null
+      const node = (await figma.getNodeByIdAsync(normalizeNodeId(id))) as SceneNode | null
       if (!node) throw new Error('Node not found')
 
       const result: Record<string, unknown> = { id: node.id, name: node.name, type: node.type }
@@ -417,9 +625,11 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
     }
 
     case 'get-node-tree': {
-      const { id } = args as { id: string }
-      const node = await figma.getNodeByIdAsync(id)
+      const { id, context = true } = args as { id: string; context?: boolean }
+      const node = await figma.getNodeByIdAsync(normalizeNodeId(id))
       if (!node) throw new Error('Node not found')
+
+      const contextIndex = context ? buildContextIndex(node) : undefined
 
       const serializeTreeNode = (n: BaseNode): object => {
         const base: Record<string, unknown> = {
@@ -608,6 +818,8 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
             base.textPropertyRef = t.componentPropertyReferences.characters
           }
         }
+
+        attachBackingContext(base, n, contextIndex)
 
         // Vector paths: emit a compact marker instead of dumping the full SVG
         // path data, which bloats tree JSON and is useless for design description.

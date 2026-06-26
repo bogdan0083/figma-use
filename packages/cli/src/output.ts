@@ -1,4 +1,4 @@
-import { ok, fail, dim, entity, list as fmtList, kv } from 'agentfmt'
+import { ok, fail, dim, entity, list as fmtList } from 'agentfmt'
 
 import {
   formatFill,
@@ -8,7 +8,8 @@ import {
   formatTextExtras,
   formatPadding,
   formatSizing,
-  alignWord
+  alignWord,
+  formatCellContext
 } from './format.ts'
 
 import type { FigmaNode, FigmaPage, DeletedResult, ExportResult, StatusResult } from './types.ts'
@@ -16,7 +17,7 @@ import type { FigmaNode, FigmaPage, DeletedResult, ExportResult, StatusResult } 
 function formatNode(node: Record<string, unknown>, indent = '', showProps = false): string {
   const lines: string[] = []
   const type = formatType(node.type as string)
-  const name = node.name || node.characters || ''
+  const name = node.type === 'TEXT' && node.characters ? node.characters : node.name || ''
   const id = node.id
 
   lines.push(`${indent}${entity(type, String(name), String(id))}`)
@@ -148,6 +149,8 @@ function formatNode(node: Record<string, unknown>, indent = '', showProps = fals
     details.push(`opacity: ${node.opacity}`)
   }
 
+  details.push(...formatCellContext(node as unknown as FigmaNode))
+
   for (const detail of details) {
     lines.push(`${indent}  ${detail}`)
   }
@@ -186,7 +189,7 @@ function formatNode(node: Record<string, unknown>, indent = '', showProps = fals
 function formatNodeList(nodes: Array<Record<string, unknown>>): string {
   const items = nodes.map((node) => {
     const type = formatType(node.type as string)
-    const name = node.name || node.characters || ''
+    const name = node.type === 'TEXT' && node.characters ? node.characters : node.name || ''
     const id = node.id
     const box = formatBox(node as { width?: number; height?: number; x?: number; y?: number })
 
