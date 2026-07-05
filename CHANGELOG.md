@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **File target selection** — `status` now shows the active file, open files, and switch commands; `file list`, `file current`, `file select <name|key|url>`, and `file clear` let commands target a specific open Figma file when multiple files are open.
 - **Backing cell context in describe output** — `node get` and `node tree` now resolve visible backing rectangles behind text nodes by default, reporting cell size, inset, and backing fill when found. Use `--no-context` to disable.
 - **Compact node tree and describe output** — `node tree` now defaults to compact, content-first output with table/repeated-row summaries, optional `--ids`, `--profile content|handoff|raw`, and `--raw`/`--verbose` for the previous exhaustive tree. Added `node describe` for Markdown layout summaries with style legends.
 
 ### Fixed
 
+- **Stale file selection no longer breaks commands or misreports `status`** — a selection pointing at a closed file is auto-cleared with a stderr warning naming the new target file, `status` lists open files even when tab eval fails and reports the underlying error (also in `--json` and the MCP status tool) instead of a blanket "Not connected".
 - **Figma Rspack bootstrap after desktop updates** — RPC injection now captures either the legacy Webpack or new Rspack module runtime and validates the real plugin API before caching it. Fixes `rspackChunk...`/`loadFontAsync` bootstrap failures after recent Figma updates.
 
 ## [0.13.3] - 2026-04-25

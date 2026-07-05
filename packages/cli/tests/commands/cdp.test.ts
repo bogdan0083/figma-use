@@ -1,4 +1,7 @@
 import { describe, test, expect, afterAll } from 'bun:test'
+import { existsSync, rmSync, writeFileSync } from 'fs'
+import { tmpdir } from 'os'
+import { join } from 'path'
 
 import { run } from '../helpers.ts'
 
@@ -22,6 +25,61 @@ describe('CDP commands', () => {
       }
       expect(result.id).toBeDefined()
       expect(result.handle || result.name).toBeDefined()
+    })
+  })
+
+  describe('file', () => {
+    test('current returns active file target', async () => {
+      const result = (await run('file current --json')) as {
+        name: string
+        fileKey: string
+        url: string
+      }
+
+      expect(result.name).toBeDefined()
+      expect(result.fileKey).toBeDefined()
+      expect(result.url).toContain('figma.com')
+    })
+
+    test('list includes current file and select accepts file key', async () => {
+      const current = (await run('file current --json')) as { fileKey: string }
+      const files = (await run('file list --json')) as { fileKey: string }[]
+
+      expect(Array.isArray(files)).toBe(true)
+      expect(files.some((file) => file.fileKey === current.fileKey)).toBe(true)
+
+      const selected = (await run(`file select ${current.fileKey} --json`)) as {
+        fileKey: string
+        selected: boolean
+      }
+      expect(selected.fileKey).toBe(current.fileKey)
+      expect(selected.selected).toBe(true)
+    })
+
+    test('stale selection is auto-cleared instead of breaking commands', async () => {
+      const current = (await run('file current --json')) as { fileKey: string }
+
+      const selectionPath = join(tmpdir(), 'figma-use-selected-file.json')
+      writeFileSync(
+        selectionPath,
+        JSON.stringify({
+          fileKey: 'StaleFileKey0000000000',
+          title: 'closed file',
+          selectedAt: new Date().toISOString()
+        })
+      )
+
+      try {
+        const healed = (await run('file current --json')) as { fileKey: string }
+        expect(healed.fileKey).toBe(current.fileKey)
+        expect(existsSync(selectionPath)).toBe(false)
+
+        const status = (await run('status --json')) as { connected: boolean; error: string | null }
+        expect(status.connected).toBe(true)
+        expect(status.error).toBeNull()
+      } finally {
+        rmSync(selectionPath, { force: true })
+      }
     })
   })
 

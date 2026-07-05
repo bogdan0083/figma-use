@@ -102,13 +102,17 @@ async function handleMcpRequest(req: JSONRPCRequest): Promise<JSONRPCResponse> {
             const statusResult = {
               connected: false,
               fileName: null as string | null,
-              fileKey: null as string | null
+              fileKey: null as string | null,
+              error: null as string | null
             }
             try {
               const status = await getStatus()
               statusResult.connected = status.connected
               statusResult.fileName = status.fileName || null
-              statusResult.fileKey = await getFileKey().catch(() => null)
+              statusResult.error = status.error || null
+              if (status.connected) {
+                statusResult.fileKey = await getFileKey().catch(() => null)
+              }
             } catch {
               // CDP not available
             }

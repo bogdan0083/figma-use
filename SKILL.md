@@ -434,6 +434,9 @@ figma-use export node <id> --output design.png
 figma-use export screenshot --output viewport.png
 
 # Navigate
+figma-use status
+figma-use file list
+figma-use file select "File Name"
 figma-use page list
 figma-use page set "Page Name"
 figma-use viewport zoom-to-fit <id>

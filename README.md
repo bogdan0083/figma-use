@@ -345,6 +345,18 @@ disable that extra resolution.
 
 Export any node or screenshot with one command.
 
+### Multiple Open Files
+
+When multiple Figma files are open, choose which file subsequent commands attach to:
+
+```bash
+figma-use status
+figma-use file list
+figma-use file select "Design System"
+figma-use file current
+figma-use file clear
+```
+
 ### Arrange
 
 Tidy up canvas layout — especially useful after agents create multiple frames at the same position:

@@ -260,6 +260,7 @@ export async function sendCommand<T = unknown>(
 export async function getStatus(): Promise<{
   connected: boolean
   fileName?: string
+  error?: string
 }> {
   try {
     await ensureRpcInjected()
@@ -270,8 +271,11 @@ export async function getStatus(): Promise<{
       })()
     `)
     return { connected: true, fileName }
-  } catch {
-    return { connected: false }
+  } catch (error) {
+    return {
+      connected: false,
+      error: error instanceof Error ? error.message : String(error)
+    }
   }
 }
 

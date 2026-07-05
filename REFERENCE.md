@@ -217,6 +217,11 @@ figma-use export fonts --out ./fonts.css   # Write to file
 ## Pages & Viewport
 
 ```bash
+figma-use file list                        # List open Figma files
+figma-use file current                     # Show active target file
+figma-use file select "Design System"      # Select open file by name, key, or URL
+figma-use file clear                       # Clear saved file selection
+figma-use status                           # Connection status plus active/open files
 figma-use page current
 figma-use page list
 figma-use page set "Page Name"
@@ -417,7 +422,8 @@ figma-use version list
 ## File & User Info
 
 ```bash
-figma-use file info                        # File key and name
+figma-use file current                     # Current file key and name
+figma-use file list                        # Open Figma files
 figma-use me                               # Current user info
 figma-use get pages                        # All pages
 figma-use get components                   # All components

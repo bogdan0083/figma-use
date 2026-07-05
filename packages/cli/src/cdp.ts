@@ -6,6 +6,17 @@ import {
   ensurePipeConnected
 } from './cdp-pipe.ts'
 import { isFigmaPatched } from './patch-figma.ts'
+import {
+  clearSelectedFigmaFile,
+  getFileKeyFromFigmaUrl,
+  getFileNameFromTarget,
+  isFigmaDesignFileUrl,
+  isFigmaFileUrl,
+  readSelectedFigmaFile,
+  targetMatchesQuery,
+  targetMatchesSelection,
+  writeSelectedFigmaFile
+} from './cdp-selection.ts'
 
 let pipeMode: boolean | null = null
 
@@ -27,6 +38,17 @@ interface CDPTarget {
   webSocketDebuggerUrl: string
   url: string
   type: string
+  id?: string
+  title?: string
+}
+
+export interface FigmaFileTarget {
+  id?: string
+  name: string
+  fileKey: string
+  url: string
+  active: boolean
+  selected: boolean
 }
 
 interface PendingRequest {
@@ -44,7 +66,10 @@ const IDLE_TIMEOUT = 100
 const pendingRequests = new Map<number, PendingRequest>()
 
 async function getCDPTarget(): Promise<CDPTarget> {
-  if (cachedTarget) return cachedTarget
+  const selected = readSelectedFigmaFile()
+  if (cachedTarget && (!selected || targetMatchesSelection(cachedTarget, selected))) {
+    return cachedTarget
+  }
 
   let resp: Response
   try {
@@ -64,8 +89,14 @@ async function getCDPTarget(): Promise<CDPTarget> {
   }
 
   const targets = (await resp.json()) as CDPTarget[]
+  const selectedTarget = selected
+    ? targets.find((t) => t.type === 'page' && isFigmaFileUrl(t.url) && targetMatchesSelection(t, selected))
+    : null
+  const staleSelection = selected && !selectedTarget ? selected : null
+  if (staleSelection) clearSelectedFigmaFile()
 
   const figmaTarget =
+    selectedTarget ||
     targets.find((t) => t.type === 'page' && t.url.includes('figma.com/design')) ||
     targets.find((t) => t.type === 'page' && t.url.includes('figma.com/file')) ||
     targets.find((t) => t.type === 'page' && t.url.includes('figma.com/board'))
@@ -73,6 +104,14 @@ async function getCDPTarget(): Promise<CDPTarget> {
   if (!figmaTarget) {
     throw new Error(
       'No Figma file open in browser.\n' + `Start Figma with: ${figmaLaunchHint()}`
+    )
+  }
+
+  if (staleSelection) {
+    console.error(
+      `Selected Figma file is no longer open: ${staleSelection.title || staleSelection.fileKey}\n` +
+        `Selection cleared — now targeting: ${getFileNameFromTarget(figmaTarget)}. ` +
+        'Use `figma-use file select <name-or-key>` to pick another file.'
     )
   }
 
@@ -175,9 +214,7 @@ export async function cdpEval<T>(code: string, timeout = 30000): Promise<T> {
 }
 
 export function getFileKeyFromUrl(url: string): string {
-  const match = url.match(/\/(file|design)\/([a-zA-Z0-9]+)/)
-  if (!match?.[2]) throw new Error('Could not extract file key from URL')
-  return match[2]
+  return getFileKeyFromFigmaUrl(url)
 }
 
 export async function getFileKey(): Promise<string> {
@@ -189,6 +226,132 @@ export async function getFileKey(): Promise<string> {
   }
   const target = await getCDPTarget()
   return getFileKeyFromUrl(target.url)
+}
+
+async function getCDPTargets(): Promise<CDPTarget[]> {
+  let resp: Response
+  try {
+    resp = await fetch('http://localhost:9222/json')
+  } catch {
+    const patched = isFigmaPatched()
+    if (patched === false) {
+      throw new Error(
+        'Figma blocks remote debugging in this version.\n' +
+          'Run `figma-use patch` to fix, then restart Figma.'
+      )
+    }
+    throw new Error(
+      'Cannot connect to Figma on port 9222.\n' +
+        `Start Figma with: ${figmaLaunchHint()}`
+    )
+  }
+
+  return (await resp.json()) as CDPTarget[]
+}
+
+function getOpenFigmaFileTargets(targets: CDPTarget[]): CDPTarget[] {
+  return targets.filter((t) => t.type === 'page' && isFigmaDesignFileUrl(t.url))
+}
+
+export async function listFigmaFiles(): Promise<FigmaFileTarget[]> {
+  if (isPipeMode()) {
+    throw new Error('File listing is not available in pipe mode yet.')
+  }
+
+  const targets = getOpenFigmaFileTargets(await getCDPTargets())
+  const activeTarget = await getCDPTarget().catch(() => null)
+  const selected = readSelectedFigmaFile()
+
+  return targets.map((target) => ({
+    id: target.id,
+    name: getFileNameFromTarget(target),
+    fileKey: getFileKeyFromUrl(target.url),
+    url: target.url,
+    active: activeTarget?.url === target.url,
+    selected: selected ? targetMatchesSelection(target, selected) : false
+  }))
+}
+
+export async function getCurrentFigmaFile(): Promise<FigmaFileTarget> {
+  if (isPipeMode()) {
+    throw new Error('File selection is not available in pipe mode yet.')
+  }
+
+  const target = await getCDPTarget()
+  const selected = readSelectedFigmaFile()
+  return {
+    id: target.id,
+    name: getFileNameFromTarget(target),
+    fileKey: getFileKeyFromUrl(target.url),
+    url: target.url,
+    active: true,
+    selected: selected ? targetMatchesSelection(target, selected) : false
+  }
+}
+
+async function bringTargetToFront(target: CDPTarget): Promise<void> {
+  const ws = new WebSocket(target.webSocketDebuggerUrl)
+  await new Promise<void>((resolve, reject) => {
+    ws.addEventListener('open', () => resolve())
+    ws.addEventListener('error', () => reject(new Error('WebSocket connection failed')))
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    const id = ++messageId
+    const timer = setTimeout(() => {
+      ws.close()
+      reject(new Error('CDP timeout'))
+    }, 5000)
+
+    ws.addEventListener('message', (event) => {
+      const msg = JSON.parse(event.data)
+      if (msg.id !== id) return
+      clearTimeout(timer)
+      ws.close()
+      if (msg.error) reject(new Error(msg.error.message || 'CDP error'))
+      else resolve()
+    })
+
+    ws.send(JSON.stringify({ id, method: 'Page.bringToFront' }))
+  })
+}
+
+export async function selectFigmaFile(query: string): Promise<FigmaFileTarget> {
+  if (isPipeMode()) {
+    throw new Error('File selection is not available in pipe mode yet.')
+  }
+
+  const targets = getOpenFigmaFileTargets(await getCDPTargets())
+  const matches = targets.filter((target) => targetMatchesQuery(target, query))
+
+  if (matches.length === 0) {
+    throw new Error(`No open Figma file matches "${query}"`)
+  }
+  if (matches.length > 1) {
+    throw new Error(
+      `Multiple open Figma files match "${query}": ` +
+        matches.map((target) => getFileNameFromTarget(target)).join(', ')
+    )
+  }
+
+  const target = matches[0]!
+  const selected = writeSelectedFigmaFile(target)
+  cachedTarget = target
+  await bringTargetToFront(target)
+
+  return {
+    id: target.id,
+    name: getFileNameFromTarget(target),
+    fileKey: selected.fileKey,
+    url: target.url,
+    active: true,
+    selected: true
+  }
+}
+
+export function clearFigmaFileSelection(): void {
+  clearSelectedFigmaFile()
+  cachedTarget = null
 }
 
 export function closeCDP(): void {

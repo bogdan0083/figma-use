@@ -2,6 +2,12 @@ import { spawn, type ChildProcess } from 'child_process'
 import type { Readable, Writable } from 'stream'
 
 import { figmaBinaryPath } from './format.ts'
+import {
+  isFigmaDesignFileUrl,
+  isFigmaFileUrl,
+  readSelectedFigmaFile,
+  targetMatchesSelection
+} from './cdp-selection.ts'
 
 interface PendingRequest {
   resolve: (value: unknown) => void
@@ -107,11 +113,22 @@ async function findFigmaPageTarget(
     }
 
     const targets = result.targetInfos || []
+    const selected = readSelectedFigmaFile()
+    const selectedTarget = selected
+      ? targets.find(
+          (t) => t.type === 'page' && isFigmaFileUrl(t.url) && targetMatchesSelection(t, selected)
+        )
+      : null
+    if (selected && !selectedTarget && targets.some((t) => t.type === 'page' && isFigmaFileUrl(t.url))) {
+      await sleep(delayMs)
+      continue
+    }
     const figmaTarget =
+      selectedTarget ||
       targets.find(
         (t) =>
           t.type === 'page' &&
-          (t.url.includes('figma.com/design') || t.url.includes('figma.com/file'))
+          isFigmaDesignFileUrl(t.url)
       ) ||
       targets.find((t) => t.type === 'page' && t.url.includes('figma.com/board')) ||
       targets.find((t) => t.type === 'page' && t.url.includes('figma.com'))
@@ -229,7 +246,7 @@ async function pipeEvalInner<T>(code: string, timeout: number): Promise<T> {
 
 export function getPipeFileKey(): string | null {
   if (!targetUrl) return null
-  const match = targetUrl.match(/\/(file|design)\/([a-zA-Z0-9]+)/)
+  const match = targetUrl.match(/\/(file|design|board)\/([a-zA-Z0-9]+)/)
   return match?.[2] || null
 }
 
