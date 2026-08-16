@@ -110,7 +110,11 @@ figma-use node tree <id> --ids             # Include node IDs in compact output
 figma-use node tree <id> --raw             # Previous exhaustive tree output
 figma-use node tree <id> --profile content # Copy inventory only
 figma-use node tree <id> --profile handoff # Markdown layout handoff
-figma-use node describe <id>               # Concise Markdown layout summary
+figma-use describe <id>                    # Top-level alias for `node describe`
+figma-use node describe <id>               # Compact JSON: styles, text, children (default)
+figma-use node describe <id> --depth 2     # Limit depth (auto fits ~500 nodes; -1 unlimited)
+figma-use node describe <id> --md          # Markdown layout handoff summary
+figma-use node describe <id> --raw         # Full raw tree JSON
 figma-use node children <id>               # List direct children
 figma-use node ancestors <id>              # Get parent chain to root
 figma-use node ancestors <id> --depth 5    # Limit ancestor depth
@@ -219,6 +223,7 @@ figma-use export fonts --out ./fonts.css   # Write to file
 ```bash
 figma-use file list                        # List open Figma files
 figma-use file current                     # Show active target file
+figma-use file open <key-or-url>           # Open in Figma Desktop if needed, then select
 figma-use file select "Design System"      # Select open file by name, key, or URL
 figma-use file clear                       # Clear saved file selection
 figma-use status                           # Connection status plus active/open files
@@ -424,6 +429,7 @@ figma-use version list
 ```bash
 figma-use file current                     # Current file key and name
 figma-use file list                        # Open Figma files
+figma-use file open <key-or-url>           # Open closed file in Desktop (macOS), then select
 figma-use me                               # Current user info
 figma-use get pages                        # All pages
 figma-use get components                   # All components

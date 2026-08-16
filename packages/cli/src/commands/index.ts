@@ -4,6 +4,7 @@ export { default as profile } from './profile.ts'
 export { default as render } from './render.ts'
 export { default as eval } from './eval.ts'
 export { default as find } from './find.ts'
+export { default as describe } from './node/describe.ts'
 export { default as lint } from './lint.ts'
 export { default as arrange } from './arrange.ts'
 

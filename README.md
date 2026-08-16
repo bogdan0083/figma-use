@@ -336,8 +336,13 @@ frame "Card" — 400×300 @ (0, 0); layout: col gap=16; fill #FFFFFF
 `node tree` is compact by default: text content is primary, repeated table rows are
 summarized, and node IDs are hidden unless you pass `--ids`. Use `--raw` or `--verbose`
 for the previous exhaustive per-node tree. Use `--profile content` for copy-only output,
-`--profile handoff` or `node describe <id>` for a Markdown layout summary with style
-legends.
+`--profile handoff` for a Markdown layout summary with style legends.
+
+`node describe <id>` outputs compact JSON by default: one line per node with id, type,
+size, and folded style strings (`layout`, `fill`, `font`, …); empty properties are
+omitted. Depth auto-limits to roughly 500 nodes — a numeric `"children"` value marks a
+collapsed subtree you can expand with `node describe <that-id>`. Use `--depth N|-1`,
+`--md` for the Markdown handoff summary, or `--raw` for the full tree JSON.
 
 For text over separate backing rectangles (for example table cells), `node get` and
 `node tree` include resolved cell size/inset context when found. Pass `--no-context` to
@@ -347,11 +352,14 @@ Export any node or screenshot with one command.
 
 ### Multiple Open Files
 
-When multiple Figma files are open, choose which file subsequent commands attach to:
+When multiple Figma files are open, choose which file subsequent commands attach to.
+`file open` can also open a closed design file in Figma Desktop (macOS) and select it:
 
 ```bash
 figma-use status
 figma-use file list
+figma-use file open AbCdEfGhIjKlMnOpQrStUv
+figma-use file open "https://www.figma.com/design/AbCdEfGhIjKlMnOpQrStUv/My-File"
 figma-use file select "Design System"
 figma-use file current
 figma-use file clear

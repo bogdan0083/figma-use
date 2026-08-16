@@ -436,6 +436,7 @@ figma-use export screenshot --output viewport.png
 # Navigate
 figma-use status
 figma-use file list
+figma-use file open <key-or-url>           # Open closed file in Desktop if needed (macOS)
 figma-use file select "File Name"
 figma-use page list
 figma-use page set "Page Name"
@@ -526,8 +527,17 @@ Get IDs from `figma-use selection get` or `figma-use node tree --ids`.
 `node tree` is compact by default. It prefers visible text content over node names,
 summarizes repeated table rows, hides IDs unless `--ids` is passed, and keeps the old
 exhaustive output behind `--raw`/`--verbose`. Use `--profile content` for copy-only
-inventory, and `--profile handoff` or `node describe <id>` when you want a Markdown layout
-handoff with a style legend.
+inventory, and `--profile handoff` when you want a Markdown layout handoff with a style
+legend.
+
+`describe <id>` (top-level alias for `node describe`) is the primary inspection command:
+compact JSON, one line per node,
+always including `id` so any child can be described next. Styles fold into short strings
+(`"layout": "col gap=12 pad=16 w:fill"`, `"fill": "#FFFFFF"`, `"font": "14px Roboto
+Medium lh=110%"`); empty/default properties are omitted. Depth auto-limits to ~500 nodes;
+a numeric `"children": N` means a collapsed subtree — run `node describe <that-id>` to
+expand it. `--depth N|-1` overrides, `--hidden` includes hidden layers, `--md` gives the
+Markdown handoff summary, `--raw` the full tree JSON.
 
 `node get` and `node tree` resolve backing cell context for text nodes by default when a
 separate filled rectangle sits behind the text. Use the reported `cell`, `inset`, and
