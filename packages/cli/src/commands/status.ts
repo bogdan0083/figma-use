@@ -21,6 +21,7 @@ function printOpenFiles(files: FigmaFileTarget[]): void {
   console.log('')
   console.log('Switch files:')
   console.log('  figma-use file list')
+  console.log('  figma-use file open <key-or-url>')
   console.log('  figma-use file select <name-or-key>')
 }
 

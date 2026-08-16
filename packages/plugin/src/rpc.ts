@@ -380,6 +380,36 @@ function normalizeNodeId(id: string): string {
   return rawId.replace(/^(\d+)-(\d+)$/, '$1:$2')
 }
 
+// Keys in command args that hold Figma node ids (dash/URL format accepted).
+// Variable ids ("VariableID:...") and other id shapes pass through unchanged.
+const NODE_ID_ARG_KEYS = [
+  'id',
+  'ids',
+  'parentId',
+  'componentId',
+  'nodeId',
+  'instanceId',
+  'targetId',
+  'sourceId',
+  'rootId',
+  'fromId',
+  'toId',
+  'page'
+] as const
+
+function normalizeNodeIdArgs(args?: unknown): void {
+  if (!args || typeof args !== 'object') return
+  const a = args as Record<string, unknown>
+  for (const key of NODE_ID_ARG_KEYS) {
+    const value = a[key]
+    if (typeof value === 'string') {
+      a[key] = normalizeNodeId(value)
+    } else if (Array.isArray(value)) {
+      a[key] = value.map((v) => (typeof v === 'string' ? normalizeNodeId(v) : v))
+    }
+  }
+}
+
 // Collect nodes for the analyze-* commands, optionally scoped to a root subtree.
 // Without a root id, falls back to the whole current page (previous behavior).
 // With a root id, includes the root node itself plus all matching descendants.
@@ -401,6 +431,7 @@ async function collectScoped(
 }
 
 async function handleCommand(command: string, args?: unknown): Promise<unknown> {
+  normalizeNodeIdArgs(args)
   switch (command) {
     // ==================== BATCH ====================
     case 'batch': {
@@ -421,6 +452,7 @@ async function handleCommand(command: string, args?: unknown): Promise<unknown> 
       const rootNodes: SceneNode[] = []
 
       for (const cmd of commands) {
+        normalizeNodeIdArgs(cmd.args)
         // Resolve parent reference if needed
         if (cmd.args?.parentRef && refMap.has(cmd.args.parentRef)) {
           cmd.args.parentId = refMap.get(cmd.args.parentRef)

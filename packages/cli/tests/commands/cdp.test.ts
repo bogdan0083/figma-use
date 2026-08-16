@@ -56,6 +56,21 @@ describe('CDP commands', () => {
       expect(selected.selected).toBe(true)
     })
 
+    test('open selects an already-open file without error', async () => {
+      const current = (await run('file current --json')) as { fileKey: string; name: string }
+      const opened = (await run(`file open ${current.fileKey} --json`)) as {
+        fileKey: string
+        selected: boolean
+        opened: boolean
+        name: string
+      }
+
+      expect(opened.fileKey).toBe(current.fileKey)
+      expect(opened.selected).toBe(true)
+      expect(opened.opened).toBe(false)
+      expect(opened.name).toBeDefined()
+    })
+
     test('stale selection is auto-cleared instead of breaking commands', async () => {
       const current = (await run('file current --json')) as { fileKey: string }
 

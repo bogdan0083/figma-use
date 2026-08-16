@@ -12,11 +12,16 @@ import {
   getFileNameFromTarget,
   isFigmaDesignFileUrl,
   isFigmaFileUrl,
+  preferDesignFileTarget,
   readSelectedFigmaFile,
+  resolveFigmaOpenInput,
+  targetHasFileKey,
   targetMatchesQuery,
   targetMatchesSelection,
   writeSelectedFigmaFile
 } from './cdp-selection.ts'
+import { openUrlInFigmaDesktop } from './figma-opener.ts'
+import { sleep } from './retry.ts'
 
 let pipeMode: boolean | null = null
 
@@ -71,24 +76,7 @@ async function getCDPTarget(): Promise<CDPTarget> {
     return cachedTarget
   }
 
-  let resp: Response
-  try {
-    resp = await fetch('http://localhost:9222/json')
-  } catch {
-    const patched = isFigmaPatched()
-    if (patched === false) {
-      throw new Error(
-        'Figma blocks remote debugging in this version.\n' +
-          'Run `figma-use patch` to fix, then restart Figma.'
-      )
-    }
-    throw new Error(
-      'Cannot connect to Figma on port 9222.\n' +
-        `Start Figma with: ${figmaLaunchHint()}`
-    )
-  }
-
-  const targets = (await resp.json()) as CDPTarget[]
+  const targets = await getCDPTargets()
   const selectedTarget = selected
     ? targets.find((t) => t.type === 'page' && isFigmaFileUrl(t.url) && targetMatchesSelection(t, selected))
     : null
@@ -246,7 +234,22 @@ async function getCDPTargets(): Promise<CDPTarget[]> {
     )
   }
 
-  return (await resp.json()) as CDPTarget[]
+  if (!resp.ok) {
+    throw new Error(
+      `Figma debug port returned HTTP ${resp.status}.\n` +
+        `Start Figma with: ${figmaLaunchHint()}`
+    )
+  }
+
+  const targets = (await resp.json()) as unknown
+  if (!Array.isArray(targets)) {
+    throw new Error(
+      'Unexpected response from Figma debug port (expected a target list).\n' +
+        `Start Figma with: ${figmaLaunchHint()}`
+    )
+  }
+
+  return targets as CDPTarget[]
 }
 
 function getOpenFigmaFileTargets(targets: CDPTarget[]): CDPTarget[] {
@@ -316,25 +319,20 @@ async function bringTargetToFront(target: CDPTarget): Promise<void> {
   })
 }
 
-export async function selectFigmaFile(query: string): Promise<FigmaFileTarget> {
-  if (isPipeMode()) {
-    throw new Error('File selection is not available in pipe mode yet.')
+function invalidateCachedConnection(): void {
+  if (idleTimer) {
+    clearTimeout(idleTimer)
+    idleTimer = null
   }
-
-  const targets = getOpenFigmaFileTargets(await getCDPTargets())
-  const matches = targets.filter((target) => targetMatchesQuery(target, query))
-
-  if (matches.length === 0) {
-    throw new Error(`No open Figma file matches "${query}"`)
+  if (cachedWs) {
+    cachedWs.close()
+    cachedWs = null
   }
-  if (matches.length > 1) {
-    throw new Error(
-      `Multiple open Figma files match "${query}": ` +
-        matches.map((target) => getFileNameFromTarget(target)).join(', ')
-    )
-  }
+  cachedTarget = null
+}
 
-  const target = matches[0]!
+async function activateFigmaTarget(target: CDPTarget): Promise<FigmaFileTarget> {
+  invalidateCachedConnection()
   const selected = writeSelectedFigmaFile(target)
   cachedTarget = target
   await bringTargetToFront(target)
@@ -349,9 +347,108 @@ export async function selectFigmaFile(query: string): Promise<FigmaFileTarget> {
   }
 }
 
+function findOpenTargetByFileKey(targets: CDPTarget[], fileKey: string): CDPTarget | null {
+  const matches = targets.filter(
+    (target) => target.type === 'page' && isFigmaDesignFileUrl(target.url) && targetHasFileKey(target, fileKey)
+  )
+  return preferDesignFileTarget(matches)
+}
+
+export async function selectFigmaFile(query: string): Promise<FigmaFileTarget> {
+  if (isPipeMode()) {
+    throw new Error('File selection is not available in pipe mode yet.')
+  }
+
+  const targets = getOpenFigmaFileTargets(await getCDPTargets())
+  const matches = targets.filter((target) => targetMatchesQuery(target, query))
+
+  if (matches.length === 0) {
+    throw new Error(`No open Figma file matches "${query}"`)
+  }
+  if (matches.length > 1) {
+    // Exact file-key matches are ambiguous only when keys differ; same-key tabs pick design over file.
+    const exactKeyMatches = matches.filter((target) => targetHasFileKey(target, query))
+    if (exactKeyMatches.length === matches.length && exactKeyMatches.length > 0) {
+      const preferred = preferDesignFileTarget(exactKeyMatches)
+      if (preferred) return activateFigmaTarget(preferred)
+    }
+    throw new Error(
+      `Multiple open Figma files match "${query}": ` +
+        matches.map((target) => getFileNameFromTarget(target)).join(', ')
+    )
+  }
+
+  return activateFigmaTarget(matches[0]!)
+}
+
+export interface OpenFigmaFileOptions {
+  timeoutMs?: number
+  pollIntervalMs?: number
+  /** Injected for tests; defaults to OS Figma Desktop opener. */
+  openUrl?: (url: string) => Promise<void>
+}
+
+const DEFAULT_OPEN_TIMEOUT_MS = 45_000
+const DEFAULT_OPEN_POLL_MS = 500
+
+async function waitForOpenFileTarget(
+  fileKey: string,
+  timeoutMs: number,
+  pollIntervalMs: number
+): Promise<CDPTarget> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    const targets = getOpenFigmaFileTargets(await getCDPTargets())
+    const match = findOpenTargetByFileKey(targets, fileKey)
+    if (match) return match
+    await sleep(pollIntervalMs)
+  }
+
+  throw new Error(
+    `Timed out after ${Math.round(timeoutMs / 1000)}s waiting for Figma file ${fileKey} to appear as a CDP target.\n` +
+      'OS open may have succeeded, but no matching design/file tab showed up.\n' +
+      'Check that Figma Desktop is running with remote debugging, you are signed in, and the file is accessible.'
+  )
+}
+
+export interface OpenedFigmaFile extends FigmaFileTarget {
+  /** True when Figma Desktop was asked to open the file (false if it was already open). */
+  opened: boolean
+}
+
+/**
+ * Open a Figma design file in Figma Desktop if needed, then select it as the CDP target.
+ * If the file is already open, behaves like an exact-key select.
+ */
+export async function openFigmaFile(
+  input: string,
+  options: OpenFigmaFileOptions = {}
+): Promise<OpenedFigmaFile> {
+  if (isPipeMode()) {
+    throw new Error('Opening files is not available in pipe mode yet.')
+  }
+
+  const resolved = resolveFigmaOpenInput(input)
+  const timeoutMs = options.timeoutMs ?? DEFAULT_OPEN_TIMEOUT_MS
+  const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_OPEN_POLL_MS
+  const openUrl = options.openUrl ?? openUrlInFigmaDesktop
+
+  // Ensure debugging is reachable before dispatching (do not become an implicit Figma launcher).
+  const existing = findOpenTargetByFileKey(getOpenFigmaFileTargets(await getCDPTargets()), resolved.fileKey)
+  if (existing) {
+    const file = await activateFigmaTarget(existing)
+    return { ...file, opened: false }
+  }
+
+  await openUrl(resolved.openUrl)
+  const target = await waitForOpenFileTarget(resolved.fileKey, timeoutMs, pollIntervalMs)
+  const file = await activateFigmaTarget(target)
+  return { ...file, opened: true }
+}
+
 export function clearFigmaFileSelection(): void {
   clearSelectedFigmaFile()
-  cachedTarget = null
+  invalidateCachedConnection()
 }
 
 export function closeCDP(): void {
